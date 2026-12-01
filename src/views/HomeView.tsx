@@ -100,7 +100,7 @@ export function HomeView({ onNavigate, onMatchLoaded }: HomeViewProps) {
         >
           <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">UI-04 / UI-05 Preview</span>
           <h3 className="text-lg font-bold text-white mt-1 group-hover:text-emerald-300 transition">
-            Game Review & Diagnostics
+            Game Review and Diagnostics
           </h3>
           <p className="text-xs text-slate-300 mt-2">
             Inspect turn-zero opening EV analysis, blunder flags, and candidate rankings.

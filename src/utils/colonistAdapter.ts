@@ -7,41 +7,21 @@ import type {
   PlayerSummary,
 } from '../types/replay';
 
-const COLOR_MAP: Record<number, PlayerColor> = {
+const DEFAULT_SEAT_COLORS: PlayerColor[] = ['red', 'blue', 'orange', 'white'];
+
+const COLONIST_COLOR_ID_MAP: Record<number, PlayerColor> = {
   1: 'red',
   2: 'blue',
   3: 'orange',
   4: 'white',
+  10: 'white',
 };
 
-interface ColonistGameMessage {
-  type: number;
-  sequence?: number;
-  payload?: {
-    playOrder?: number[];
-    gameState?: {
-      mechanicRobberState?: { locationTileIndex?: number };
-    };
-    diff?: {
-      mapState?: {
-        tileCornerStates?: Record<string, { owner?: number | null; buildingType?: number }>;
-        tileEdgeStates?: Record<string, { owner?: number | null }>;
-      };
-      mechanicRobberState?: { locationTileIndex?: number };
-      gameLogState?: Record<
-        string,
-        {
-          text?: {
-            type: number;
-            playerColor: number;
-            pieceEnum?: number;
-            firstDice?: number;
-            secondDice?: number;
-          };
-        }
-      >;
-    };
-  };
+function resolvePlayerColor(colorId: number | undefined, seatIndex: number): PlayerColor {
+  if (colorId !== undefined && COLONIST_COLOR_ID_MAP[colorId]) {
+    return COLONIST_COLOR_ID_MAP[colorId];
+  }
+  return DEFAULT_SEAT_COLORS[seatIndex % DEFAULT_SEAT_COLORS.length];
 }
 
 export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
@@ -49,15 +29,15 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
     throw new Error('Unsupported schema: Expected colonist-session-collector/v1');
   }
 
-  // 1. Extract game channel messages (ID "130")
-  const messages: ColonistGameMessage[] = [];
+  // 1. Extract channel 130 messages
+  const messages: any[] = [];
   for (const event of json.events || []) {
     let dec = event.decoded as Record<string, unknown> | undefined;
     if (dec && 'value' in dec && !('id' in dec)) {
       dec = dec.value as Record<string, unknown> | undefined;
     }
     if (dec?.id === '130' && dec?.data) {
-      messages.push(dec.data as ColonistGameMessage);
+      messages.push(dec.data);
     }
   }
 
@@ -70,54 +50,87 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
   const gameState = snapPayload.gameState;
   const playOrder: number[] = snapPayload.playOrder || [];
 
-  // 2. Running state accumulated over diffs
+  // Map each Colonist color ID directly to its running PlayerSummary object
+  const playersByColorId = new Map<number, PlayerSummary>();
+  const runningPlayerSummaries: PlayerSummary[] = playOrder.map((colorId, idx) => {
+    const summary: PlayerSummary = {
+      seatId: idx,
+      name: snapPayload.playerUserStates?.find((u: any) => u.selectedColor === colorId)?.username || `Player ${idx + 1}`,
+      color: resolvePlayerColor(colorId, idx),
+      victoryPoints: 0, // Starts at 0, setup placements will increment to 2
+      totalCards: 0,
+    };
+    playersByColorId.set(colorId, summary);
+    return summary;
+  });
+
   let currentTurnIndex = 0;
   let activeRobberTile = gameState?.mechanicRobberState?.locationTileIndex ?? 0;
   const roads: BoardPieceRoad[] = [];
   const buildings: BoardPieceBuilding[] = [];
-
   const turnHistory: ReplayTurn[] = [];
 
-  const initialPlayerSummaries: PlayerSummary[] = playOrder.map((c, idx) => ({
-    seatId: idx,
-    name: `Player ${idx + 1}`,
-    color: COLOR_MAP[c] || 'red',
-    victoryPoints: 2,
-    totalCards: 0,
-  }));
-
-  // Turn 0: Setup state snapshot
+  // Initial Turn 0 state
   turnHistory.push({
     turnIndex: 0,
-    activeColor: COLOR_MAP[playOrder[0]] || 'red',
+    activeColor: runningPlayerSummaries[0]?.color || 'red',
     diceRoll: null,
     actionDescription: 'Setup Phase: Initial placements',
     robberHexId: activeRobberTile,
     roads: [],
     buildings: [],
-    playerSummaries: initialPlayerSummaries,
+    playerSummaries: runningPlayerSummaries.map((p) => ({ ...p, victoryPoints: 2 })),
   });
 
-  // 3. Step through type 91 diffs
+  // Step through diff messages
   for (const m of messages) {
     if (m.type !== 91 || !m.payload?.diff) continue;
     const diff = m.payload.diff;
-    const mdiff = diff.mapState || {};
 
+    // --- 1. EXTRACT HAND SIZES (Exact Colonist structure from colonist.py) ---
+    if (diff.playerStates) {
+      for (const [rawColorId, pState] of Object.entries(diff.playerStates as Record<string, any>)) {
+        const colorId = Number(rawColorId);
+        const player = playersByColorId.get(colorId);
+        if (!player || !pState) continue;
+
+        // Colonist stores resource cards in pState.resourceCards.cards (array of ints or count)
+        const resourceCards = pState.resourceCards?.cards;
+        if (Array.isArray(resourceCards)) {
+          player.totalCards = resourceCards.length;
+        } else if (typeof pState.resourceCards?.count === 'number') {
+          player.totalCards = pState.resourceCards.count;
+        } else if (typeof pState.totalCards === 'number') {
+          player.totalCards = pState.totalCards;
+        } else if (typeof pState.resourcesCount === 'number') {
+          player.totalCards = pState.resourcesCount;
+        }
+
+        // Direct VP synchronization if Colonist transmits it in diff
+        if (typeof pState.victoryPoints === 'number') {
+          player.victoryPoints = pState.victoryPoints;
+        }
+      }
+    }
+
+    const mdiff = diff.mapState || {};
     const newCorners: Array<{ owner: number; cornerId: number }> = [];
     const newCities: number[] = [];
+
     for (const [k, v] of Object.entries(mdiff.tileCornerStates || {})) {
-      if (v.buildingType === 2) {
+      const val = v as any;
+      if (val.buildingType === 2) {
         newCities.push(Number(k));
-      } else if (v.owner !== undefined && v.owner !== null) {
-        newCorners.push({ owner: v.owner, cornerId: Number(k) });
+      } else if (val.owner !== undefined && val.owner !== null) {
+        newCorners.push({ owner: val.owner, cornerId: Number(k) });
       }
     }
 
     const newEdges: Array<{ owner: number; edgeId: number }> = [];
     for (const [k, v] of Object.entries(mdiff.tileEdgeStates || {})) {
-      if (v.owner !== undefined && v.owner !== null) {
-        newEdges.push({ owner: v.owner, edgeId: Number(k) });
+      const val = v as any;
+      if (val.owner !== undefined && val.owner !== null) {
+        newEdges.push({ owner: val.owner, edgeId: Number(k) });
       }
     }
 
@@ -134,22 +147,44 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
       if (!text) continue;
 
       const lt = text.type;
-      const color = text.playerColor;
-      const playerColor = COLOR_MAP[color] || 'red';
+      const colorId = text.playerColor;
+      const player = playersByColorId.get(colorId);
+      const playerColor = player?.color || resolvePlayerColor(colorId, 0);
 
-      // Type 10: Dice Roll (Advances turn)
+      // Track builds & update Victory Points dynamically
+      if (lt === 4 || lt === 5) {
+        const piece = text.pieceEnum;
+        if (piece === 0) {
+          // Road
+          const edgeIdx = newEdges.findIndex((e) => e.owner === colorId);
+          if (edgeIdx !== -1) {
+            roads.push({ edgeId: newEdges[edgeIdx].edgeId, ownerColor: playerColor });
+            newEdges.splice(edgeIdx, 1);
+          }
+        } else if (piece === 2) {
+          // Settlement (+1 VP)
+          const cornerIdx = newCorners.findIndex((c) => c.owner === colorId);
+          if (cornerIdx !== -1) {
+            buildings.push({ vertexId: newCorners[cornerIdx].cornerId, type: 'settlement', ownerColor: playerColor });
+            newCorners.splice(cornerIdx, 1);
+            if (player) player.victoryPoints += 1;
+          }
+        } else if (piece === 3) {
+          // City Upgrade (+1 VP additional)
+          const cityCorner = newCities.shift();
+          if (cityCorner !== undefined) {
+            const b = buildings.find((x) => x.vertexId === cityCorner);
+            if (b) b.type = 'city';
+            if (player) player.victoryPoints += 1;
+          }
+        }
+      }
+
+      // Dice roll advances turn and records the new state slice
       if (lt === 10) {
         currentTurnIndex += 1;
         const d1 = text.firstDice ?? 0;
         const d2 = text.secondDice ?? 0;
-
-        const currentSummaries: PlayerSummary[] = playOrder.map((c, idx) => ({
-          seatId: idx,
-          name: `Player ${idx + 1}`,
-          color: COLOR_MAP[c] || 'red',
-          victoryPoints: 2,
-          totalCards: 0,
-        }));
 
         turnHistory.push({
           turnIndex: currentTurnIndex,
@@ -159,35 +194,12 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
           robberHexId: activeRobberTile,
           roads: roads.map((r) => ({ ...r })),
           buildings: buildings.map((b) => ({ ...b })),
-          playerSummaries: currentSummaries,
+          // Clones accumulated cards and victory points at this turn
+          playerSummaries: runningPlayerSummaries.map((p) => ({
+            ...p,
+            victoryPoints: Math.max(p.victoryPoints, 2), // Setup settlements give at least 2 VPs
+          })),
         });
-      }
-
-      // Type 4 & 5: Settlements, Cities, and Roads
-      if (lt === 4 || lt === 5) {
-        const piece = text.pieceEnum;
-        if (piece === 0) {
-          // Road
-          const edgeIdx = newEdges.findIndex((e) => e.owner === color);
-          if (edgeIdx !== -1) {
-            roads.push({ edgeId: newEdges[edgeIdx].edgeId, ownerColor: playerColor });
-            newEdges.splice(edgeIdx, 1);
-          }
-        } else if (piece === 2) {
-          // Settlement
-          const cornerIdx = newCorners.findIndex((c) => c.owner === color);
-          if (cornerIdx !== -1) {
-            buildings.push({ vertexId: newCorners[cornerIdx].cornerId, type: 'settlement', ownerColor: playerColor });
-            newCorners.splice(cornerIdx, 1);
-          }
-        } else if (piece === 3) {
-          // City upgrade
-          const cityCorner = newCities.shift();
-          if (cityCorner !== undefined) {
-            const b = buildings.find((x) => x.vertexId === cityCorner);
-            if (b) b.type = 'city';
-          }
-        }
       }
     }
   }
