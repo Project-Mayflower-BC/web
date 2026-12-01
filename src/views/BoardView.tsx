@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { TimelineDock } from '../components/layout/TimelineDock';
 import {
   axialToPixel,
@@ -11,7 +11,6 @@ import {
   STANDARD_BOARD_HEXES,
   STANDARD_PORTS,
 } from '../fixtures/boardTopology';
-import { OPENING_CANDIDATES_TURN_0 } from '../fixtures/sampleMatch';
 import type { ReplayTurn, OpeningPlacementCandidate } from '../types/replay';
 import type { ResourceType, PlayerColor, PortType } from '../types/game';
 
@@ -61,11 +60,18 @@ export function BoardView({
   onOpenReview,
   onResetToHome,
 }: BoardViewProps) {
-  const [selectedCandidate, setSelectedCandidate] = useState<OpeningPlacementCandidate | null>(
-    OPENING_CANDIDATES_TURN_0[0] || null
-  );
-
   const activeTurn = turns[currentTurn] || turns[0];
+  const candidates = activeTurn?.openingCandidates;
+  
+  const [selectedCandidate, setSelectedCandidate] = useState<OpeningPlacementCandidate | null>(
+    candidates?.[0] || null
+  );
+  useEffect(() => {
+    if (candidates && candidates.length > 0 && !selectedCandidate) {
+      setSelectedCandidate(candidates[0]);
+    }
+  }, [candidates, selectedCandidate]);
+
   const vertexMap = useMemo(() => buildVertexMap(STANDARD_BOARD_HEXES, HEX_SIZE), []);
   const edgeList = useMemo(() => buildEdgeList(STANDARD_BOARD_HEXES, HEX_SIZE, vertexMap), [vertexMap]);
 
@@ -318,10 +324,10 @@ export function BoardView({
                 })}
               </g>
 
-              {/* Candidate Overlays (Turn 0) */}
-              {currentTurn === 0 && (
+              {/* Candidate Overlays (Turn 0 with Candidates Data) */}
+              {currentTurn === 0 && candidates && candidates.length > 0 && (
                 <g id="candidate-overlay-layer">
-                  {OPENING_CANDIDATES_TURN_0.map((cand) => {
+                  {candidates.map((cand) => {
                     const pt = vertexMap.get(cand.vertexId);
                     if (!pt) return null;
                     const isSelected = selectedCandidate?.vertexId === cand.vertexId;
@@ -469,8 +475,8 @@ export function BoardView({
             </div>
           </div>
 
-          {/* Opening Placement Review (Turn 0) */}
-          {currentTurn === 0 && (
+          {/* Opening Placement Review (Turn 0 with Candidates Data) */}
+          {currentTurn === 0 && candidates && candidates.length > 0 && (
             <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-xl space-y-3">
               <div className="flex justify-between items-center gap-3">
                 <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400">

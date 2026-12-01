@@ -1,6 +1,49 @@
 import type { TurnState } from '../types/game';
 
-export const SAMPLE_MATCH_TURNS: TurnState[] = [
+export interface CandidatePlacement {
+  vertexId: number;
+  rank: number;
+  winProbability: number;
+  deltaEV: number;
+  grade: 'best' | 'good' | 'inaccuracy';
+  isAboutEqual?: boolean;
+  annotation: string;
+}
+
+export const OPENING_CANDIDATES_TURN_0: CandidatePlacement[] = [
+  {
+    vertexId: 10,
+    rank: 1,
+    winProbability: 0.342,
+    deltaEV: 0.042,
+    grade: 'best',
+    annotation: '8-Ore / 5-Wheat / 10-Wood: Optimal ore-wheat tempo',
+  },
+  {
+    vertexId: 18,
+    rank: 2,
+    winProbability: 0.338,
+    deltaEV: -0.004,
+    grade: 'good',
+    isAboutEqual: true,
+    annotation: '6-Wheat / 9-Wood / 4-Sheep: High yield, about equal EV',
+  },
+  {
+    vertexId: 27,
+    rank: 3,
+    winProbability: 0.281,
+    deltaEV: -0.061,
+    grade: 'inaccuracy',
+    annotation: '11-Wood / 3-Brick / 4-Wheat: Starves early ore generation',
+  },
+];
+
+// Extend TurnState locally if game.ts does not yet declare openingCandidates
+export type SampleTurnState = TurnState & {
+  openingCandidates?: CandidatePlacement[];
+};
+
+export const SAMPLE_MATCH_TURNS: SampleTurnState[] = [
   {
     turnIndex: 0,
     activeSeat: 0,
@@ -30,6 +73,7 @@ export const SAMPLE_MATCH_TURNS: TurnState[] = [
       moveGrade: 'best',
       adviceSummary: 'Initial setup on 8-Ore / 5-Wheat maximizes city upgrade tempo.',
     },
+    openingCandidates: OPENING_CANDIDATES_TURN_0,
   },
   {
     turnIndex: 1,
@@ -129,43 +173,5 @@ export const SAMPLE_MATCH_TURNS: TurnState[] = [
       { seatId: 2, color: 'orange', name: 'Player 3', victoryPoints: 2, totalCards: 2, playedKnights: 0, longestRoad: false, largestArmy: false },
       { seatId: 3, color: 'white', name: 'Player 4', victoryPoints: 2, totalCards: 1, playedKnights: 0, longestRoad: false, largestArmy: false },
     ],
-  },
-];
-
-export interface CandidatePlacement {
-  vertexId: number;
-  rank: number;
-  winProbability: number;
-  deltaEV: number;
-  grade: 'best' | 'good' | 'inaccuracy';
-  isAboutEqual?: boolean;
-  annotation: string;
-}
-
-export const OPENING_CANDIDATES_TURN_0: CandidatePlacement[] = [
-  {
-    vertexId: 10,
-    rank: 1,
-    winProbability: 0.342,
-    deltaEV: 0.042,
-    grade: 'best',
-    annotation: '8-Ore / 5-Wheat / 10-Wood: Optimal ore-wheat tempo',
-  },
-  {
-    vertexId: 18,
-    rank: 2,
-    winProbability: 0.338,
-    deltaEV: -0.004,
-    grade: 'good',
-    isAboutEqual: true,
-    annotation: '6-Wheat / 9-Wood / 4-Sheep: High yield, about equal EV',
-  },
-  {
-    vertexId: 27,
-    rank: 3,
-    winProbability: 0.281,
-    deltaEV: -0.061,
-    grade: 'inaccuracy',
-    annotation: '11-Wood / 3-Brick / 4-Wheat: Starves early ore generation',
   },
 ];

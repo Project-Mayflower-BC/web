@@ -205,6 +205,7 @@ export interface ReplayTurn {
   playerSummaries: PlayerSummary[];
   candidates?: OpeningPlacementCandidate[];
   evaluation?: TurnEvaluation;
+  openingCandidates?: OpeningPlacementCandidate[];
 }
 
 export interface GameSettingsSnapshot {

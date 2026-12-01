@@ -57,6 +57,16 @@ export interface EvaluationMetadata {
   adviceSummary: string;
 }
 
+export interface CandidatePlacement {
+  vertexId: number;
+  rank: number;
+  winProbability: number;
+  deltaEV: number;
+  grade: 'best' | 'good' | 'inaccuracy';
+  isAboutEqual?: boolean;
+  annotation: string;
+}
+
 export interface TurnState {
   turnIndex: number;
   activeSeat: number;
@@ -68,6 +78,7 @@ export interface TurnState {
   roads: RoadPlacement[];
   playerSummaries: PlayerScorecard[];
   evaluation?: EvaluationMetadata;
+  openingCandidates?: CandidatePlacement[];
 }
 
 export interface DemoMatchFixture {
