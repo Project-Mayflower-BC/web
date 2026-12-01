@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, } from 'react';
 import { TimelineDock } from '../components/layout/TimelineDock';
 import {
   axialToPixel,
@@ -12,7 +12,7 @@ import {
   STANDARD_PORTS,
 } from '../fixtures/boardTopology';
 import type { ReplayTurn, OpeningPlacementCandidate } from '../types/replay';
-import type { ResourceType, PlayerColor, PortType } from '../types/game';
+import type { ResourceType, PlayerColor, PortType, HexDefinition, PortDefinition } from '../types/game';
 
 const HEX_SIZE = 76;
 
@@ -43,6 +43,8 @@ const PLAYER_COLORS: Record<PlayerColor, { fill: string; border: string }> = {
 
 export interface BoardViewProps {
   turns: ReplayTurn[];
+  hexes?: HexDefinition[];
+  ports?: PortDefinition[];
   currentTurn: number;
   isPlaying: boolean;
   onTurnChange: (turn: number) => void;
@@ -53,6 +55,8 @@ export interface BoardViewProps {
 
 export function BoardView({
   turns,
+  hexes = STANDARD_BOARD_HEXES,
+  ports = STANDARD_PORTS,
   currentTurn,
   isPlaying,
   onTurnChange,
@@ -62,13 +66,14 @@ export function BoardView({
 }: BoardViewProps) {
   const activeTurn = turns[currentTurn] || turns[0];
   const candidates = activeTurn?.openingCandidates;
-  
+
   const [selectedCandidate, setSelectedCandidate] = useState<OpeningPlacementCandidate | null>(
     candidates?.[0] || null
   );
 
-  const vertexMap = useMemo(() => buildVertexMap(STANDARD_BOARD_HEXES, HEX_SIZE), []);
-  const edgeList = useMemo(() => buildEdgeList(STANDARD_BOARD_HEXES, HEX_SIZE, vertexMap), [vertexMap]);
+  // Dynamic geometry derived from current hex layout
+  const vertexMap = useMemo(() => buildVertexMap(hexes, HEX_SIZE), [hexes]);
+  const edgeList = useMemo(() => buildEdgeList(hexes, HEX_SIZE, vertexMap), [hexes, vertexMap]);
 
   return (
     <div className="w-full space-y-4">
@@ -114,7 +119,7 @@ export function BoardView({
             >
               {/* Trading Ports */}
               <g id="trading-ports">
-                {STANDARD_PORTS.map((port) => {
+                {ports.map((port) => {
                   const hexPixel = axialToPixel(port.hexQ, port.hexR, HEX_SIZE);
                   const coords = getPortCoordinates(
                     hexPixel.x,
@@ -171,10 +176,10 @@ export function BoardView({
 
               {/* Hex Tiles */}
               <g id="hex-layer">
-                {STANDARD_BOARD_HEXES.map((hex) => {
+                {hexes.map((hex) => {
                   const { x, y } = axialToPixel(hex.q, hex.r, HEX_SIZE);
                   const points = getHexCornerPoints(x, y, HEX_SIZE - 2);
-                  const theme = RESOURCE_THEMES[hex.resource];
+                  const theme = RESOURCE_THEMES[hex.resource] || RESOURCE_THEMES.desert;
                   const isHighYield = hex.rollNumber === 6 || hex.rollNumber === 8;
                   const hasRobber = activeTurn?.robberHexId === hex.id;
 

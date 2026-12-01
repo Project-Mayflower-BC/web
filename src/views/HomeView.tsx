@@ -1,10 +1,10 @@
 import { useState, useRef, type DragEvent, type ChangeEvent } from 'react';
 import { parseColonistExport } from '../utils/colonistAdapter';
-import type { ReplayTurn } from '../types/replay';
+import type { ParsedReplaySession } from '../types/replay'
 
 interface HomeViewProps {
   onNavigate: (tab: 'board' | 'review') => void;
-  onMatchLoaded: (turns: ReplayTurn[]) => void;
+  onMatchLoaded: (session: ParsedReplaySession) => void;
 }
 
 export function HomeView({ onNavigate, onMatchLoaded }: HomeViewProps) {
@@ -23,13 +23,13 @@ export function HomeView({ onNavigate, onMatchLoaded }: HomeViewProps) {
     try {
       const text = await file.text();
       const rawJson = JSON.parse(text);
-      const turns = parseColonistExport(rawJson);
+      const session = parseColonistExport(rawJson);
 
-      if (!turns || turns.length === 0) {
+      if (!session.turns || session.turns.length === 0) {
         throw new Error('No turns could be extracted from this recording.');
       }
 
-      onMatchLoaded(turns);
+      onMatchLoaded(session);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to parse match JSON';
       setErrorMessage(message);

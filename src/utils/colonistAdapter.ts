@@ -5,7 +5,10 @@ import type {
   BoardPieceRoad,
   BoardPieceBuilding,
   PlayerSummary,
+  ParsedReplaySession,
 } from '../types/replay';
+import type { HexDefinition, ResourceType } from '../types/game';
+import { STANDARD_BOARD_HEXES } from '../fixtures/boardTopology';
 
 // Internal message contracts matching Colonist WebSocket payloads
 interface ColonistUserState {
@@ -43,8 +46,14 @@ interface LogEntryText {
 interface ColonistGameMessage {
   type: number;
   payload?: {
+    mapState?: {
+      tileHexStates?: Record<string, { x?: number; y?: number; type: number; diceNumber?: number }>;
+    };
     gameState?: {
       mechanicRobberState?: { locationTileIndex?: number };
+      mapState?: {
+        tileHexStates?: Record<string, { x?: number; y?: number; type: number; diceNumber?: number }>;
+      };
     };
     playOrder?: number[];
     playerUserStates?: ColonistUserState[];
@@ -70,6 +79,23 @@ const COLONIST_COLOR_ID_MAP: Record<number, PlayerColor> = {
   10: 'white',
 };
 
+const COLONIST_TERRAIN_MAP: Record<number, ResourceType> = {
+  0: 'desert',
+  1: 'wood',
+  2: 'brick',
+  3: 'sheep',
+  4: 'wheat',
+  5: 'ore',
+};
+
+const PIPS_MAP: Record<number, number> = {
+  2: 1, 12: 1,
+  3: 2, 11: 2,
+  4: 3, 10: 3,
+  5: 4, 9: 4,
+  6: 5, 8: 5,
+};
+
 function resolvePlayerColor(colorId: number | undefined, seatIndex: number): PlayerColor {
   if (colorId !== undefined && COLONIST_COLOR_ID_MAP[colorId]) {
     return COLONIST_COLOR_ID_MAP[colorId];
@@ -77,7 +103,7 @@ function resolvePlayerColor(colorId: number | undefined, seatIndex: number): Pla
   return DEFAULT_SEAT_COLORS[seatIndex % DEFAULT_SEAT_COLORS.length];
 }
 
-export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
+export function parseColonistExport(json: ColonistSessionExport): ParsedReplaySession {
   if (!json.schema?.startsWith('colonist-session-collector/')) {
     throw new Error('Unsupported schema: Expected colonist-session-collector/v1');
   }
@@ -102,6 +128,30 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
   const snapPayload = snapshotMsg.payload;
   const gameState = snapPayload.gameState;
   const playOrder: number[] = snapPayload.playOrder || [];
+
+  // Extract recorded board hexes (fallback to STANDARD_BOARD_HEXES if missing)
+  const rawHexStates = gameState?.mapState?.tileHexStates || snapPayload.mapState?.tileHexStates;
+  let parsedHexes: HexDefinition[] = STANDARD_BOARD_HEXES;
+
+  if (rawHexStates && Object.keys(rawHexStates).length > 0) {
+    parsedHexes = STANDARD_BOARD_HEXES.map((stdHex) => {
+      const tile = rawHexStates[stdHex.id];
+      if (!tile) return stdHex;
+
+      const resource = COLONIST_TERRAIN_MAP[tile.type] || 'desert';
+      const rollNumber = resource === 'desert' ? null : (tile.diceNumber ?? null);
+      const pips = rollNumber ? (PIPS_MAP[rollNumber] ?? 0) : 0;
+
+      return {
+        id: stdHex.id,
+        q: stdHex.q,
+        r: stdHex.r,
+        resource,
+        rollNumber,
+        pips,
+      };
+    });
+  } 
 
   // Map each Colonist color ID directly to its running PlayerSummary object
   const playersByColorId = new Map<number, PlayerSummary>();
@@ -259,5 +309,8 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
     }
   }
 
-  return turnHistory;
+  return {
+    turns: turnHistory,
+    hexes: parsedHexes,
+  };
 }

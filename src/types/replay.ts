@@ -2,6 +2,8 @@
 // 1. Core Domain Constants & Enums (Mirrors constants.py & devcards.py)
 // ============================================================================
 
+import type { HexDefinition, PortDefinition } from './game';
+
 export const Resources = {
   BRICK: 0,
   LUMBER: 1,
@@ -217,11 +219,13 @@ export interface GameSettingsSnapshot {
 }
 
 export interface ParsedReplaySession {
-  settings: GameSettingsSnapshot;
   turns: ReplayTurn[];
-  rawActions: ActionRecord[];
-  checkpoints: CheckpointRecord[];
-  negotiations: NegotiationRecord[];
-  winner: number | null;
-  warnings: string[];
+  hexes?: HexDefinition[];
+  ports?: PortDefinition[];
+  settings?: GameSettingsSnapshot;
+  rawActions?: ActionRecord[];
+  checkpoints?: CheckpointRecord[];
+  negotiations?: NegotiationRecord[];
+  winner?: number | null;
+  warnings?: string[];
 }

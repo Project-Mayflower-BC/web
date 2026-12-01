@@ -5,12 +5,15 @@ import { HomeView } from './views/HomeView';
 import { BoardView } from './views/BoardView';
 import { ReviewView } from './views/ReviewView';
 import { SAMPLE_MATCH_TURNS } from './fixtures/sampleMatch';
-import type { ReplayTurn } from './types/replay';
+import { STANDARD_BOARD_HEXES } from './fixtures/boardTopology';
+import type { ReplayTurn, ParsedReplaySession } from './types/replay';
+import type { HexDefinition } from './types/game';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ViewTab>('hub');
   const [currentTurn, setCurrentTurn] = useState<number>(0);
   const [turns, setTurns] = useState<ReplayTurn[]>(SAMPLE_MATCH_TURNS);
+  const [hexes, setHexes] = useState<HexDefinition[]>(STANDARD_BOARD_HEXES);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
 
   // Global playback timer
@@ -30,9 +33,12 @@ export default function App() {
     return () => clearInterval(interval);
   }, [isPlaying, turns.length]);
 
-  const handleMatchLoaded = (newTurns: ReplayTurn[]) => {
+  const handleMatchLoaded = (session: ParsedReplaySession) => {
     setIsPlaying(false);
-    setTurns(newTurns);
+    setTurns(session.turns);
+    if (session.hexes && session.hexes.length > 0) {
+      setHexes(session.hexes);
+    }
     setCurrentTurn(0);
     setActiveTab('board');
   };
@@ -56,6 +62,7 @@ export default function App() {
       {activeTab === 'board' && (
         <BoardView
           turns={turns}
+          hexes={hexes}
           currentTurn={currentTurn}
           isPlaying={isPlaying}
           onTurnChange={handleTurnChange}
@@ -63,6 +70,8 @@ export default function App() {
           onOpenReview={() => setActiveTab('review')}
           onResetToHome={() => {
             setIsPlaying(false);
+            setTurns(SAMPLE_MATCH_TURNS);
+            setHexes(STANDARD_BOARD_HEXES);
             setActiveTab('hub');
           }}
         />

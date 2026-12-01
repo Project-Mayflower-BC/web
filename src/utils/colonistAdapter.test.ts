@@ -118,7 +118,7 @@ describe('colonistAdapter: parseColonistExport', () => {
         ],
       };
 
-      const turns = parseColonistExport(wrappedPayload);
+      const { turns } = parseColonistExport(wrappedPayload);
       expect(turns).toHaveLength(1);
       expect(turns[0].robberHexId).toBe(7);
       expect(turns[0].turnIndex).toBe(0);
@@ -132,7 +132,7 @@ describe('colonistAdapter: parseColonistExport', () => {
         events: [createMockSnapshotEvent([1, 2, 3, 4], 9)],
       };
 
-      const turns = parseColonistExport(recording);
+      const { turns } = parseColonistExport(recording);
       expect(turns).toHaveLength(1);
 
       const turn0 = turns[0];
@@ -182,7 +182,7 @@ describe('colonistAdapter: parseColonistExport', () => {
         ],
       };
 
-      const turns = parseColonistExport(recording);
+      const { turns } = parseColonistExport(recording);
       expect(turns).toHaveLength(2); // Turn 0 and Turn 1
       expect(turns[1].turnIndex).toBe(1);
       expect(turns[1].diceRoll).toEqual([3, 4]);
@@ -231,7 +231,7 @@ describe('colonistAdapter: parseColonistExport', () => {
         ],
       };
 
-      const turns = parseColonistExport(recording);
+      const { turns } = parseColonistExport(recording);
       expect(turns[1].buildings).toHaveLength(1);
       expect(turns[1].buildings[0]).toEqual({
         vertexId: 14,
@@ -282,7 +282,7 @@ describe('colonistAdapter: parseColonistExport', () => {
         ],
       };
 
-      const turns = parseColonistExport(recording);
+      const { turns } = parseColonistExport(recording);
       expect(turns[1].roads).toHaveLength(1);
       expect(turns[1].roads[0]).toEqual({
         edgeId: 22,
@@ -338,7 +338,7 @@ describe('colonistAdapter: parseColonistExport', () => {
         ],
       };
 
-      const turns = parseColonistExport(recording);
+      const { turns } = parseColonistExport(recording);
       expect(turns).toHaveLength(3);
       expect(turns[1].buildings[0].type).toBe('settlement');
       expect(turns[2].buildings[0].type).toBe('city');
@@ -369,7 +369,7 @@ describe('colonistAdapter: parseColonistExport', () => {
         ],
       };
 
-      const turns = parseColonistExport(recording);
+      const { turns } = parseColonistExport(recording);
       expect(turns[0].robberHexId).toBe(0);
       expect(turns[1].robberHexId).toBe(12);
     });
