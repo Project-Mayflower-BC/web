@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { TimelineDock } from '../components/layout/TimelineDock';
 import {
   axialToPixel,
@@ -66,11 +66,6 @@ export function BoardView({
   const [selectedCandidate, setSelectedCandidate] = useState<OpeningPlacementCandidate | null>(
     candidates?.[0] || null
   );
-  useEffect(() => {
-    if (candidates && candidates.length > 0 && !selectedCandidate) {
-      setSelectedCandidate(candidates[0]);
-    }
-  }, [candidates, selectedCandidate]);
 
   const vertexMap = useMemo(() => buildVertexMap(STANDARD_BOARD_HEXES, HEX_SIZE), []);
   const edgeList = useMemo(() => buildEdgeList(STANDARD_BOARD_HEXES, HEX_SIZE, vertexMap), [vertexMap]);
