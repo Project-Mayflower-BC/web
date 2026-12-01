@@ -7,6 +7,59 @@ import type {
   PlayerSummary,
 } from '../types/replay';
 
+// Internal message contracts matching Colonist WebSocket payloads
+interface ColonistUserState {
+  selectedColor?: number;
+  username?: string;
+}
+
+interface ColonistPlayerStateDiff {
+  totalCards?: number;
+  resourcesCount?: number;
+  victoryPoints?: number;
+  resourceCards?: {
+    cards?: number[];
+    count?: number;
+  };
+}
+
+interface TileCornerDiff {
+  owner?: number | null;
+  buildingType?: number;
+}
+
+interface TileEdgeDiff {
+  owner?: number | null;
+}
+
+interface LogEntryText {
+  type: number;
+  playerColor: number;
+  pieceEnum?: number;
+  firstDice?: number;
+  secondDice?: number;
+}
+
+interface ColonistGameMessage {
+  type: number;
+  payload?: {
+    gameState?: {
+      mechanicRobberState?: { locationTileIndex?: number };
+    };
+    playOrder?: number[];
+    playerUserStates?: ColonistUserState[];
+    diff?: {
+      playerStates?: Record<string, ColonistPlayerStateDiff>;
+      mapState?: {
+        tileCornerStates?: Record<string, TileCornerDiff>;
+        tileEdgeStates?: Record<string, TileEdgeDiff>;
+      };
+      mechanicRobberState?: { locationTileIndex?: number };
+      gameLogState?: Record<string, { text?: LogEntryText }>;
+    };
+  };
+}
+
 const DEFAULT_SEAT_COLORS: PlayerColor[] = ['red', 'blue', 'orange', 'white'];
 
 const COLONIST_COLOR_ID_MAP: Record<number, PlayerColor> = {
@@ -29,15 +82,15 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
     throw new Error('Unsupported schema: Expected colonist-session-collector/v1');
   }
 
-  // 1. Extract channel 130 messages
-  const messages: any[] = [];
+  // 1. Extract channel 130 messages cleanly without raw `any`
+  const messages: ColonistGameMessage[] = [];
   for (const event of json.events || []) {
     let dec = event.decoded as Record<string, unknown> | undefined;
     if (dec && 'value' in dec && !('id' in dec)) {
       dec = dec.value as Record<string, unknown> | undefined;
     }
     if (dec?.id === '130' && dec?.data) {
-      messages.push(dec.data);
+      messages.push(dec.data as ColonistGameMessage);
     }
   }
 
@@ -55,9 +108,11 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
   const runningPlayerSummaries: PlayerSummary[] = playOrder.map((colorId, idx) => {
     const summary: PlayerSummary = {
       seatId: idx,
-      name: snapPayload.playerUserStates?.find((u: any) => u.selectedColor === colorId)?.username || `Player ${idx + 1}`,
+      name:
+        snapPayload.playerUserStates?.find((u: ColonistUserState) => u.selectedColor === colorId)?.username ||
+        `Player ${idx + 1}`,
       color: resolvePlayerColor(colorId, idx),
-      victoryPoints: 0, // Starts at 0, setup placements will increment to 2
+      victoryPoints: 0,
       totalCards: 0,
     };
     playersByColorId.set(colorId, summary);
@@ -87,9 +142,9 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
     if (m.type !== 91 || !m.payload?.diff) continue;
     const diff = m.payload.diff;
 
-    // --- 1. EXTRACT HAND SIZES (Exact Colonist structure from colonist.py) ---
+    // --- 1. EXTRACT HAND SIZES ---
     if (diff.playerStates) {
-      for (const [rawColorId, pState] of Object.entries(diff.playerStates as Record<string, any>)) {
+      for (const [rawColorId, pState] of Object.entries(diff.playerStates)) {
         const colorId = Number(rawColorId);
         const player = playersByColorId.get(colorId);
         if (!player || !pState) continue;
@@ -118,7 +173,7 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
     const newCities: number[] = [];
 
     for (const [k, v] of Object.entries(mdiff.tileCornerStates || {})) {
-      const val = v as any;
+      const val = v as TileCornerDiff;
       if (val.buildingType === 2) {
         newCities.push(Number(k));
       } else if (val.owner !== undefined && val.owner !== null) {
@@ -128,7 +183,7 @@ export function parseColonistExport(json: ColonistSessionExport): ReplayTurn[] {
 
     const newEdges: Array<{ owner: number; edgeId: number }> = [];
     for (const [k, v] of Object.entries(mdiff.tileEdgeStates || {})) {
-      const val = v as any;
+      const val = v as TileEdgeDiff;
       if (val.owner !== undefined && val.owner !== null) {
         newEdges.push({ owner: val.owner, edgeId: Number(k) });
       }

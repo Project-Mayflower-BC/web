@@ -143,7 +143,7 @@ describe('colonistAdapter: parseColonistExport', () => {
       expect(turn0.playerSummaries).toHaveLength(4);
       expect(turn0.playerSummaries[0]).toEqual({
         seatId: 0,
-        name: 'Player 1',
+        name: 'Player_1',
         color: 'red',
         victoryPoints: 2,
         totalCards: 0,
