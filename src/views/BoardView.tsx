@@ -1,28 +1,21 @@
-import { useMemo, useEffect, useState } from 'react';
-import { STANDARD_BOARD_HEXES } from '../fixtures/boardTopology';
-import { SAMPLE_MATCH_TURNS, OPENING_CANDIDATES_TURN_0, type CandidatePlacement } from '../fixtures/sampleMatch';
-import { 
-  axialToPixel, 
-  getHexCornerPoints, 
-  buildVertexMap, 
-  buildEdgeList,
-  getPortCoordinates 
-} from '../utils/coordinates';
-import type { ResourceType, PlayerColor } from '../types/game';
+import { useMemo, useState } from 'react';
 import { TimelineDock } from '../components/layout/TimelineDock';
-import { STANDARD_PORTS } from '../fixtures/boardTopology';
-import type { PortType } from '../types/game';
+import {
+  axialToPixel,
+  getPortCoordinates,
+  getHexCornerPoints,
+  buildVertexMap,
+  buildEdgeList,
+} from '../utils/coordinates';
+import {
+  STANDARD_BOARD_HEXES,
+  STANDARD_PORTS,
+} from '../fixtures/boardTopology';
+import { OPENING_CANDIDATES_TURN_0 } from '../fixtures/sampleMatch';
+import type { ReplayTurn, OpeningPlacementCandidate } from '../types/replay';
+import type { ResourceType, PlayerColor, PortType } from '../types/game';
 
 const HEX_SIZE = 76;
-
-const RESOURCE_THEMES: Record<ResourceType, { fill: string; stroke: string; label: string }> = {
-  wood:   { fill: '#166534', stroke: '#14532d', label: 'Lumber' },
-  brick:  { fill: '#c2410c', stroke: '#9a3412', label: 'Brick' },
-  sheep:  { fill: '#65a30d', stroke: '#4d7c0f', label: 'Wool' },
-  wheat:  { fill: '#eab308', stroke: '#ca8a04', label: 'Grain' },
-  ore:    { fill: '#64748b', stroke: '#475569', label: 'Ore' },
-  desert: { fill: '#b45309', stroke: '#78350f', label: 'Desert' },
-};
 
 const PORT_ICONS: Record<PortType, string> = {
   generic: '⚓ 3:1',
@@ -33,6 +26,15 @@ const PORT_ICONS: Record<PortType, string> = {
   ore: '⛰️ 2:1',
 };
 
+const RESOURCE_THEMES: Record<ResourceType, { fill: string; stroke: string; label: string }> = {
+  wood:   { fill: '#166534', stroke: '#14532d', label: 'Lumber' },
+  brick:  { fill: '#c2410c', stroke: '#9a3412', label: 'Brick' },
+  sheep:  { fill: '#65a30d', stroke: '#4d7c0f', label: 'Wool' },
+  wheat:  { fill: '#eab308', stroke: '#ca8a04', label: 'Grain' },
+  ore:    { fill: '#64748b', stroke: '#475569', label: 'Ore' },
+  desert: { fill: '#b45309', stroke: '#78350f', label: 'Desert' },
+};
+
 const PLAYER_COLORS: Record<PlayerColor, { fill: string; border: string }> = {
   red:    { fill: '#ef4444', border: 'border-red-500/50 bg-red-950/20' },
   blue:   { fill: '#3b82f6', border: 'border-blue-500/50 bg-blue-950/20' },
@@ -40,73 +42,89 @@ const PLAYER_COLORS: Record<PlayerColor, { fill: string; border: string }> = {
   white:  { fill: '#f1f5f9', border: 'border-slate-400/50 bg-slate-800/30' },
 };
 
-interface BoardViewProps {
+export interface BoardViewProps {
+  turns: ReplayTurn[];
   currentTurn: number;
+  isPlaying: boolean;
   onTurnChange: (turn: number) => void;
-  onOpenReview?: () => void;
+  onTogglePlay: () => void;
+  onOpenReview: () => void;
+  onResetToHome: () => void;
 }
 
-export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardViewProps) {
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [selectedCandidate, setSelectedCandidate] = useState<CandidatePlacement | null>(null);
+export function BoardView({
+  turns,
+  currentTurn,
+  isPlaying,
+  onTurnChange,
+  onTogglePlay,
+  onOpenReview,
+  onResetToHome,
+}: BoardViewProps) {
+  const [selectedCandidate, setSelectedCandidate] = useState<OpeningPlacementCandidate | null>(
+    OPENING_CANDIDATES_TURN_0[0] || null
+  );
 
-  const activeTurn = SAMPLE_MATCH_TURNS[currentTurn] || SAMPLE_MATCH_TURNS[0];
+  const activeTurn = turns[currentTurn] || turns[0];
   const vertexMap = useMemo(() => buildVertexMap(STANDARD_BOARD_HEXES, HEX_SIZE), []);
   const edgeList = useMemo(() => buildEdgeList(STANDARD_BOARD_HEXES, HEX_SIZE, vertexMap), [vertexMap]);
 
-  useEffect(() => {
-    if (!isPlaying) return;
-    const interval = setInterval(() => {
-      if (currentTurn >= SAMPLE_MATCH_TURNS.length - 1) {
-        setIsPlaying(false);
-      } else {
-        onTurnChange(currentTurn + 1);
-      }
-    }, 1500);
-    return () => clearInterval(interval);
-  }, [isPlaying, currentTurn, onTurnChange]);
-
   return (
     <div className="w-full space-y-4">
-      {/* Top Header Strip */}
+      {/* Top Header Strip with Navigation */}
       <div className="flex justify-between items-center border-b border-slate-800 pb-2.5">
         <div>
           <h2 className="text-lg font-bold text-white tracking-tight">The Board Viewer</h2>
           <p className="text-xs text-slate-400">Current game state replay and interactive placement inspection</p>
         </div>
-        <span className="text-[11px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-400">
-          Standard 4-Player Match
-        </span>
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={onResetToHome}
+            className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-lg border border-slate-700 transition"
+          >
+            ← Upload New Match
+          </button>
+          <span className="text-[11px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-400">
+            Standard 4-Player Match
+          </span>
+        </div>
       </div>
 
-      {/* Responsive Main Layout: Stacks vertically by default, 2 columns on xl (>=1280px) */}
-      <div className="w-full grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_400px] gap-6 items-start justify-items-center xl:justify-items-stretch">
-        {/* COLUMN 1: Large Board Canvas + Under-Board Action Controls */}
+      {/* Main Two-Column Layout */}
+      <div 
+        className="w-full"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) 400px',
+          gap: '24px',
+          alignItems: 'start'
+        }}
+      >
+        {/* LEFT COLUMN: Large Board Canvas + Scrubber */}
         <div className="flex flex-col items-center gap-4 w-full">
-          {/* Scaled-up Board Card Frame */}
           <div 
-            className="flex items-center justify-center p-6 bg-slate-900/60 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden w-full max-w-[820px] min-h-[680px]"
+            className="flex items-center justify-center p-6 bg-slate-900/60 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
+            style={{ width: '100%', maxWidth: '820px', minHeight: '680px' }}
           >
             <svg
               viewBox="-450 -450 900 900"
               style={{ width: '100%', height: 'auto', maxHeight: '660px' }}
               className="drop-shadow-xl select-none"
             >
-              {/* Harbors and Piers */}
+              {/* Trading Ports */}
               <g id="trading-ports">
                 {STANDARD_PORTS.map((port) => {
-                  const hexPixel = axialToPixel(port.hexQ, port.hexR, 76);
+                  const hexPixel = axialToPixel(port.hexQ, port.hexR, HEX_SIZE);
                   const coords = getPortCoordinates(
                     hexPixel.x,
                     hexPixel.y,
-                    76,
+                    HEX_SIZE,
                     port.vertexIndices,
                     port.outwardAngleDeg
                   );
 
                   return (
                     <g key={`port-${port.id}`} className="group cursor-pointer select-none">
-                      {/* Pier Plank 1 */}
                       <line
                         x1={coords.pier1.x1}
                         y1={coords.pier1.y1}
@@ -117,7 +135,6 @@ export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardView
                         strokeLinecap="round"
                         strokeDasharray="2 3"
                       />
-                      {/* Pier Plank 2 */}
                       <line
                         x1={coords.pier2.x1}
                         y1={coords.pier2.y1}
@@ -128,8 +145,6 @@ export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardView
                         strokeLinecap="round"
                         strokeDasharray="2 3"
                       />
-
-                      {/* Offshore Harbor Badge */}
                       <g transform={`translate(${coords.badgeCenter.x}, ${coords.badgeCenter.y})`}>
                         <circle
                           r="22"
@@ -160,7 +175,7 @@ export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardView
                   const points = getHexCornerPoints(x, y, HEX_SIZE - 2);
                   const theme = RESOURCE_THEMES[hex.resource];
                   const isHighYield = hex.rollNumber === 6 || hex.rollNumber === 8;
-                  const hasRobber = activeTurn.robberHexId === hex.id;
+                  const hasRobber = activeTurn?.robberHexId === hex.id;
 
                   return (
                     <g key={hex.id}>
@@ -244,9 +259,10 @@ export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardView
 
               {/* Roads */}
               <g id="road-layer">
-                {activeTurn.roads.map((road) => {
+                {activeTurn?.roads.map((road) => {
                   const edge = edgeList[road.edgeId];
                   if (!edge) return null;
+
                   const p1 = vertexMap.get(edge.v1);
                   const p2 = vertexMap.get(edge.v2);
                   if (!p1 || !p2) return null;
@@ -258,7 +274,7 @@ export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardView
                       y1={p1.y}
                       x2={p2.x}
                       y2={p2.y}
-                      stroke={PLAYER_COLORS[road.ownerColor].fill}
+                      stroke={PLAYER_COLORS[road.ownerColor]?.fill || '#ffffff'}
                       strokeWidth="8.5"
                       strokeLinecap="round"
                       className="drop-shadow transition-all duration-200"
@@ -269,10 +285,10 @@ export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardView
 
               {/* Buildings */}
               <g id="building-layer">
-                {activeTurn.buildings.map((b) => {
+                {activeTurn?.buildings.map((b) => {
                   const pt = vertexMap.get(b.vertexId);
                   if (!pt) return null;
-                  const color = PLAYER_COLORS[b.ownerColor].fill;
+                  const color = PLAYER_COLORS[b.ownerColor]?.fill || '#ffffff';
 
                   return (
                     <g key={`${b.vertexId}-${b.type}`}>
@@ -353,7 +369,7 @@ export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardView
           </div>
 
           {/* Under-Board Action Triggers & Scrubber */}
-          <div className="w-full space-y-2 max-w-[820px]">
+          <div className="w-full space-y-2" style={{ maxWidth: '820px' }}>
             <div className="flex items-center gap-2">
               <button
                 onClick={onOpenReview}
@@ -371,80 +387,80 @@ export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardView
 
             <TimelineDock
               currentTurn={currentTurn}
-              totalTurns={SAMPLE_MATCH_TURNS.length}
+              totalTurns={turns.length}
               isPlaying={isPlaying}
               onTurnChange={onTurnChange}
-              onTogglePlay={() => setIsPlaying((prev) => !prev)}
+              onTogglePlay={onTogglePlay}
             />
           </div>
         </div>
 
-        {/* COLUMN 2: "Standard Game Info" Panel */}
-        {/* Matches board max-width (820px) when stacked below; fixes to 400px when side-by-side on xl */}
+        {/* RIGHT COLUMN: Standard Game Info Panel */}
         <div 
-          className="bg-slate-900/80 border border-slate-800 rounded-2xl shadow-xl space-y-4 p-5 box-border w-full max-w-[820px] xl:max-w-none xl:w-[400px] xl:min-w-[400px]"
+          className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-5"
+          style={{ width: '400px' }}
         >
           {/* Section Header */}
-          <div className="border-b border-slate-800 pb-3 flex justify-between items-center w-full">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+          <div className="border-b border-slate-800 pb-3 flex justify-between items-center gap-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 whitespace-nowrap">
               Standard Game Info
             </h3>
-            <span className="text-xs font-mono font-semibold rounded bg-slate-950 text-cyan-400 border border-slate-800 px-2 py-0.5">
-              Turn {activeTurn.turnIndex}
+            <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded bg-slate-950 text-cyan-400 border border-slate-800 whitespace-nowrap">
+              Turn {activeTurn?.turnIndex ?? currentTurn}
             </span>
           </div>
 
           {/* Current Action Card */}
-          <div className="bg-slate-950/70 border border-slate-800 rounded-xl space-y-2 p-3.5">
-            <div className="flex justify-between items-center gap-2.5 w-full">
+          <div className="p-3.5 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2">
+            <div className="flex justify-between items-center gap-2">
               <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
                 Current Action
               </span>
-              <span className="text-xs font-mono font-semibold rounded bg-slate-900 border border-slate-800 text-amber-300 px-2 py-0.5 whitespace-nowrap">
-                {activeTurn.diceRoll 
-                  ? `Roll: [${activeTurn.diceRoll[0]}] + [${activeTurn.diceRoll[1]}] = ${activeTurn.diceRoll[0] + activeTurn.diceRoll[1]}` 
+              <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-amber-300 whitespace-nowrap">
+                {activeTurn?.diceRoll 
+                  ? `Roll: [${activeTurn.diceRoll[0]}][${activeTurn.diceRoll[1]}] = ${activeTurn.diceRoll[0] + activeTurn.diceRoll[1]}` 
                   : 'Setup Phase'}
               </span>
             </div>
-            <p className="text-xs text-slate-200 font-medium leading-relaxed pt-1">
-              {activeTurn.actionDescription}
+            <p className="text-xs text-slate-200 font-medium leading-relaxed pt-0.5">
+              {activeTurn?.actionDescription}
             </p>
           </div>
 
           {/* Players & Standings */}
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 block">
               Players & Cards
             </span>
             <div className="space-y-2">
-              {activeTurn.playerSummaries.map((p) => {
+              {activeTurn?.playerSummaries.map((p) => {
                 const isActive = activeTurn.activeColor === p.color;
                 const style = PLAYER_COLORS[p.color];
                 return (
                   <div
                     key={p.seatId}
-                    className={`border rounded-xl transition flex justify-between items-center p-2.5 px-3.5 gap-3 w-full box-border ${
+                    className={`p-3 border rounded-xl flex items-center justify-between gap-3 transition ${
                       isActive 
                         ? 'border-cyan-500/60 bg-cyan-950/20 shadow-sm' 
                         : 'border-slate-800/80 bg-slate-950/50'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className="rounded-full shadow-sm w-3 h-3 shrink-0 inline-block"
-                        style={{ backgroundColor: style.fill }}
+                        className="w-3 h-3 rounded-full flex-shrink-0 shadow-sm"
+                        style={{ backgroundColor: style?.fill || '#ffffff' }}
                       />
                       <span className="text-xs font-semibold text-white whitespace-nowrap">
                         {p.name}
                       </span>
                       {isActive && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 px-1.5 py-0.5 whitespace-nowrap">
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 whitespace-nowrap">
                           Active
                         </span>
                       )}
                     </div>
 
-                    <div className="text-xs font-mono text-slate-300 whitespace-nowrap shrink-0">
+                    <div className="text-xs font-mono text-slate-300 whitespace-nowrap flex-shrink-0">
                       <strong className="text-white">{p.victoryPoints}</strong> VPs &nbsp;•&nbsp; {p.totalCards} Cards
                     </div>
                   </div>
@@ -455,24 +471,24 @@ export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardView
 
           {/* Opening Placement Review (Turn 0) */}
           {currentTurn === 0 && (
-            <div className="bg-slate-950/80 border border-slate-800 rounded-xl space-y-2.5 p-3.5">
-              <div className="flex justify-between items-center w-full">
+            <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-xl space-y-3">
+              <div className="flex justify-between items-center gap-3">
                 <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
                   Opening Review
                 </span>
-                <span className="text-[10px] font-mono font-semibold rounded bg-slate-800 text-slate-300 border border-slate-700 px-1.5 py-0.5">
+                <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap">
                   UI-04
                 </span>
               </div>
 
               {selectedCandidate ? (
-                <div className="space-y-1.5 text-xs pt-1">
-                  <div className="flex justify-between items-center gap-2 w-full">
+                <div className="space-y-2 text-xs pt-1">
+                  <div className="flex justify-between items-center gap-2">
                     <span className="font-bold text-white whitespace-nowrap">
-                      Rank #{selectedCandidate.rank} (Vertex {selectedCandidate.vertexId})
+                      Rank #{selectedCandidate.rank} &nbsp;(Vertex {selectedCandidate.vertexId})
                     </span>
                     <span
-                      className={`text-[10px] font-bold rounded px-1.5 py-0.5 whitespace-nowrap ${
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded whitespace-nowrap ${
                         selectedCandidate.grade === 'best'
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                           : selectedCandidate.grade === 'good'
@@ -499,8 +515,8 @@ export function BoardView({ currentTurn, onTurnChange, onOpenReview }: BoardView
           )}
 
           {/* Mid-Game Move Evaluation */}
-          {activeTurn.evaluation && currentTurn > 0 && (
-            <div className="bg-emerald-950/20 border border-emerald-500/40 rounded-xl space-y-1.5 p-3.5">
+          {activeTurn?.evaluation && currentTurn > 0 && (
+            <div className="p-4 bg-emerald-950/20 border border-emerald-500/40 rounded-xl space-y-2">
               <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider block">
                 Move Grade: {activeTurn.evaluation.moveGrade.toUpperCase()}
               </span>

@@ -1,28 +1,76 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { AppShell } from './components/layout/AppShell';
 import type { ViewTab } from './components/layout/AppShell';
 import { HomeView } from './views/HomeView';
 import { BoardView } from './views/BoardView';
 import { ReviewView } from './views/ReviewView';
+import { SAMPLE_MATCH_TURNS } from './fixtures/sampleMatch';
+import type { ReplayTurn } from './types/replay';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ViewTab>('hub');
   const [currentTurn, setCurrentTurn] = useState<number>(0);
+  const [turns, setTurns] = useState<ReplayTurn[]>(SAMPLE_MATCH_TURNS);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+
+  // Global playback timer
+  useEffect(() => {
+    if (!isPlaying) return;
+
+    const interval = setInterval(() => {
+      setCurrentTurn((prev) => {
+        if (prev >= turns.length - 1) {
+          setIsPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, 1500);
+
+    return () => clearInterval(interval);
+  }, [isPlaying, turns.length]);
+
+  const handleMatchLoaded = (newTurns: ReplayTurn[]) => {
+    setIsPlaying(false);
+    setTurns(newTurns);
+    setCurrentTurn(0);
+    setActiveTab('board');
+  };
+
+  const handleTurnChange = (turn: number) => {
+    setCurrentTurn(turn);
+  };
+
+  const handleTogglePlay = () => {
+    setIsPlaying((prev) => !prev);
+  };
 
   return (
     <AppShell activeTab={activeTab} onSelectTab={setActiveTab}>
-      {activeTab === 'hub' && <HomeView onNavigate={setActiveTab} />}
+      {activeTab === 'hub' && (
+        <HomeView
+          onNavigate={setActiveTab}
+          onMatchLoaded={handleMatchLoaded}
+        />
+      )}
       {activeTab === 'board' && (
-        <BoardView 
-          currentTurn={currentTurn} 
-          onTurnChange={setCurrentTurn}
-          onOpenReview={() => setActiveTab('review')} 
+        <BoardView
+          turns={turns}
+          currentTurn={currentTurn}
+          isPlaying={isPlaying}
+          onTurnChange={handleTurnChange}
+          onTogglePlay={handleTogglePlay}
+          onOpenReview={() => setActiveTab('review')}
+          onResetToHome={() => {
+            setIsPlaying(false);
+            setActiveTab('hub');
+          }}
         />
       )}
       {activeTab === 'review' && (
         <ReviewView
           currentTurn={currentTurn}
-          onTurnChange={setCurrentTurn}
+          onTurnChange={handleTurnChange}
           onInspectBoard={() => setActiveTab('board')}
         />
       )}
