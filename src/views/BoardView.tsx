@@ -1,535 +1,258 @@
-import { useMemo, useState, } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { TimelineDock } from '../components/layout/TimelineDock';
-import {
-  axialToPixel,
-  getPortCoordinates,
-  getHexCornerPoints,
-  buildVertexMap,
-  buildEdgeList,
-} from '../utils/coordinates';
-import {
-  STANDARD_BOARD_HEXES,
-  STANDARD_PORTS,
-} from '../fixtures/boardTopology';
-import type { ReplayTurn, OpeningPlacementCandidate } from '../types/replay';
-import type { ResourceType, PlayerColor, PortType, HexDefinition, PortDefinition } from '../types/game';
+import { WinChanceBar } from '../components/charts/WinChanceBar';
+import { WinChanceChart } from '../components/charts/WinChanceChart';
+import { BoardCanvas, HEX_SIZE } from '../components/game/BoardCanvas';
+import { PlayerPanel } from '../components/game/PlayerPanel';
+import { GameLog } from '../components/game/GameLog';
+import { STANDARD_BOARD_HEXES, STANDARD_PORTS } from '../fixtures/boardTopology';
+import { fixtureGeometry, formatSignedPercent, type BoardGeometry } from '../adapters/engineMatch';
+import type { ReplayTurn } from '../types/replay';
+import { GRADE_STYLES } from '../theme/grades';
+import type { HexDefinition, MoveGrade } from '../types/game';
 
-const HEX_SIZE = 76;
+export { HEX_SIZE };
 
-const PORT_ICONS: Record<PortType, string> = {
-  generic: '⚓ 3:1',
-  wood: '🌲 2:1',
-  brick: '🧱 2:1',
-  sheep: '🐑 2:1',
-  wheat: '🌾 2:1',
-  ore: '⛰️ 2:1',
-};
-
-const RESOURCE_THEMES: Record<ResourceType, { fill: string; stroke: string; label: string }> = {
-  wood:   { fill: '#166534', stroke: '#14532d', label: 'Lumber' },
-  brick:  { fill: '#c2410c', stroke: '#9a3412', label: 'Brick' },
-  sheep:  { fill: '#65a30d', stroke: '#4d7c0f', label: 'Wool' },
-  wheat:  { fill: '#eab308', stroke: '#ca8a04', label: 'Grain' },
-  ore:    { fill: '#64748b', stroke: '#475569', label: 'Ore' },
-  desert: { fill: '#b45309', stroke: '#78350f', label: 'Desert' },
-};
-
-const PLAYER_COLORS: Record<PlayerColor, { fill: string; border: string }> = {
-  red:    { fill: '#ef4444', border: 'border-red-500/50 bg-red-950/20' },
-  blue:   { fill: '#3b82f6', border: 'border-blue-500/50 bg-blue-950/20' },
-  orange: { fill: '#f97316', border: 'border-amber-500/50 bg-amber-950/20' },
-  white:  { fill: '#f1f5f9', border: 'border-slate-400/50 bg-slate-800/30' },
-};
+/** One reviewed setup settlement, for the "Your opening" panel. */
+export interface OpeningSummary {
+  order: number;
+  grade: MoveGrade;
+  winProbability: number;
+  deltaEV: number;
+  /** The move it was decided on, to jump there. */
+  frame?: number;
+}
 
 export interface BoardViewProps {
   turns: ReplayTurn[];
   hexes?: HexDefinition[];
-  ports?: PortDefinition[];
+  /** Vertex/edge/port positions keyed by the ids pieces use. Default: the sample board's. */
+  geometry?: BoardGeometry;
+  title?: string;
+  subtitle?: string;
+  opening?: OpeningSummary[];
+  /** Replay warnings and notes, shown folded away under the log. */
+  notes?: string[];
+  /** Shown above the board, e.g. analysis progress. */
+  banner?: ReactNode;
+  /** The seat the review is for (the player who recorded the game): emphasised in the win-chance graph. */
+  focusSeat?: number | null;
+  /** Shown where the win-chance graph goes when the turns carry no win chances (e.g. replay only). */
+  winChanceNote?: string;
   currentTurn: number;
   isPlaying: boolean;
   onTurnChange: (turn: number) => void;
   onTogglePlay: () => void;
-  onOpenReview: () => void;
   onResetToHome: () => void;
+}
+
+function Panel({ title, children, className = '' }: { title?: string; children: ReactNode; className?: string }) {
+  return (
+    <section className={`bg-slate-900/60 border border-slate-800 rounded-xl p-3 space-y-2 ${className}`}>
+      {title && <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">{title}</h3>}
+      {children}
+    </section>
+  );
 }
 
 export function BoardView({
   turns,
   hexes = STANDARD_BOARD_HEXES,
-  ports = STANDARD_PORTS,
+  geometry,
+  title = 'Sample game',
+  subtitle,
+  opening,
+  notes,
+  banner,
+  winChanceNote,
+  focusSeat,
   currentTurn,
   isPlaying,
   onTurnChange,
   onTogglePlay,
-  onOpenReview,
   onResetToHome,
 }: BoardViewProps) {
   const activeTurn = turns[currentTurn] || turns[0];
   const candidates = activeTurn?.openingCandidates;
 
-  const [selectedCandidate, setSelectedCandidate] = useState<OpeningPlacementCandidate | null>(
-    candidates?.[0] || null
-  );
+  const [selectedVertex, setSelectedVertex] = useState<number | null>(null);
+  const selectedCandidate =
+    candidates?.find((c) => c.vertexId === selectedVertex) ?? candidates?.find((c) => c.chosen) ?? candidates?.[0] ?? null;
 
-  // Dynamic geometry derived from current hex layout
-  const vertexMap = useMemo(() => buildVertexMap(hexes, HEX_SIZE), [hexes]);
-  const edgeList = useMemo(() => buildEdgeList(hexes, HEX_SIZE, vertexMap), [hexes, vertexMap]);
+  const geo = useMemo(() => geometry ?? fixtureGeometry(hexes, STANDARD_PORTS, HEX_SIZE), [geometry, hexes]);
+
+  // Win chances come with a full analysis: one per player per move.
+  const winSeries = useMemo(
+    () => (turns.length > 0 && turns.every((t) => t.winChance) ? turns.map((t) => t.winChance as number[]) : null),
+    [turns]
+  );
+  const turnOf = useMemo(() => turns.map((t) => t.turnIndex), [turns]);
+  const players = activeTurn?.playerSummaries ?? [];
+  const activeSeat = players.find((p) => p.color === activeTurn?.activeColor)?.seatId ?? null;
 
   return (
-    <div className="w-full space-y-4">
-      {/* Top Header Strip with Navigation */}
-      <div className="flex justify-between items-center border-b border-slate-800 pb-2.5">
-        <div>
-          <h2 className="text-lg font-bold text-white tracking-tight">The Board Viewer</h2>
-          <p className="text-xs text-slate-400">Current game state replay and interactive placement inspection</p>
+    <div className="w-full flex flex-col gap-3 xl:h-full xl:min-h-0">
+      {/* Title */}
+      <div className="flex justify-between items-center gap-4">
+        <div className="min-w-0">
+          <h2 className="text-lg font-bold text-white tracking-tight truncate">{title}</h2>
+          {subtitle && <p className="text-xs text-slate-400 truncate">{subtitle}</p>}
         </div>
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={onResetToHome}
-            className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-lg border border-slate-700 transition"
-          >
-            ← Upload New Match
-          </button>
-          <span className="text-[11px] font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-400">
-            Standard 4-Player Match
-          </span>
-        </div>
+        <button
+          onClick={onResetToHome}
+          className="flex-shrink-0 px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-lg border border-slate-700 transition"
+        >
+          New game
+        </button>
       </div>
 
-      {/* Main Two-Column Layout */}
-      <div 
-        className="w-full"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1fr) 400px',
-          gap: '24px',
-          alignItems: 'start'
-        }}
-      >
-        {/* LEFT COLUMN: Large Board Canvas + Scrubber */}
-        <div className="flex flex-col items-center gap-4 w-full">
-          <div 
-            className="flex items-center justify-center p-6 bg-slate-900/60 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
-            style={{ width: '100%', maxWidth: '820px', minHeight: '680px' }}
-          >
-            <svg
-              viewBox="-450 -450 900 900"
-              style={{ width: '100%', height: 'auto', maxHeight: '660px' }}
-              className="drop-shadow-xl select-none"
-            >
-              {/* Trading Ports */}
-              <g id="trading-ports">
-                {ports.map((port) => {
-                  const hexPixel = axialToPixel(port.hexQ, port.hexR, HEX_SIZE);
-                  const coords = getPortCoordinates(
-                    hexPixel.x,
-                    hexPixel.y,
-                    HEX_SIZE,
-                    port.vertexIndices,
-                    port.outwardAngleDeg
-                  );
+      {banner}
 
-                  return (
-                    <g key={`port-${port.id}`} className="group cursor-pointer select-none">
-                      <line
-                        x1={coords.pier1.x1}
-                        y1={coords.pier1.y1}
-                        x2={coords.pier1.x2}
-                        y2={coords.pier1.y2}
-                        stroke="#b45309"
-                        strokeWidth="5"
-                        strokeLinecap="round"
-                        strokeDasharray="2 3"
-                      />
-                      <line
-                        x1={coords.pier2.x1}
-                        y1={coords.pier2.y1}
-                        x2={coords.pier2.x2}
-                        y2={coords.pier2.y2}
-                        stroke="#b45309"
-                        strokeWidth="5"
-                        strokeLinecap="round"
-                        strokeDasharray="2 3"
-                      />
-                      <g transform={`translate(${coords.badgeCenter.x}, ${coords.badgeCenter.y})`}>
-                        <circle
-                          r="22"
-                          fill="#fef3c7"
-                          stroke="#92400e"
-                          strokeWidth="2.5"
-                          className="drop-shadow-md transition-transform group-hover:scale-110"
-                        />
-                        <text
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          fontSize="10"
-                          fontWeight="bold"
-                          fill="#78350f"
-                        >
-                          {PORT_ICONS[port.type]}
-                        </text>
-                      </g>
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* Hex Tiles */}
-              <g id="hex-layer">
-                {hexes.map((hex) => {
-                  const { x, y } = axialToPixel(hex.q, hex.r, HEX_SIZE);
-                  const points = getHexCornerPoints(x, y, HEX_SIZE - 2);
-                  const theme = RESOURCE_THEMES[hex.resource] || RESOURCE_THEMES.desert;
-                  const isHighYield = hex.rollNumber === 6 || hex.rollNumber === 8;
-                  const hasRobber = activeTurn?.robberHexId === hex.id;
-
-                  return (
-                    <g key={hex.id}>
-                      <polygon
-                        points={points}
-                        fill={theme.fill}
-                        stroke={theme.stroke}
-                        strokeWidth="3.5"
-                      />
-
-                      {hex.rollNumber !== null ? (
-                        <g opacity={hasRobber ? 0.35 : 1}>
-                          <circle
-                            cx={x}
-                            cy={y}
-                            r={24}
-                            fill="#fef3c7"
-                            stroke="#d97706"
-                            strokeWidth="2"
-                          />
-                          <text
-                            x={x}
-                            y={y + 1}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fontSize="20"
-                            fontWeight="bold"
-                            fill={isHighYield ? '#dc2626' : '#1e293b'}
-                          >
-                            {hex.rollNumber}
-                          </text>
-                          <text
-                            x={x}
-                            y={y + 14}
-                            textAnchor="middle"
-                            fontSize="13"
-                            letterSpacing="2"
-                            fill={isHighYield ? '#dc2626' : '#475569'}
-                          >
-                            {'•'.repeat(hex.pips)}
-                          </text>
-                        </g>
-                      ) : (
-                        <g>
-                          <circle cx={x} cy={y} r={22} fill="#78350f" opacity="0.85" />
-                          <text
-                            x={x}
-                            y={y + 1}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fontSize="12"
-                            fontWeight="bold"
-                            fill="#fef3c7"
-                          >
-                            DESERT
-                          </text>
-                        </g>
-                      )}
-
-                      {/* Robber Token */}
-                      {hasRobber && (
-                        <g className="transition-all duration-300">
-                          <circle cx={x} cy={y} r={22} fill="#18181b" stroke="#e2e8f0" strokeWidth="2.5" />
-                          <text
-                            x={x}
-                            y={y + 1}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fontSize="12"
-                            fontWeight="bold"
-                            fill="#f8fafc"
-                          >
-                            ROB
-                          </text>
-                        </g>
-                      )}
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* Roads */}
-              <g id="road-layer">
-                {activeTurn?.roads.map((road) => {
-                  const edge = edgeList[road.edgeId];
-                  if (!edge) return null;
-
-                  const p1 = vertexMap.get(edge.v1);
-                  const p2 = vertexMap.get(edge.v2);
-                  if (!p1 || !p2) return null;
-
-                  return (
-                    <line
-                      key={`${edge.id}-${road.ownerColor}`}
-                      x1={p1.x}
-                      y1={p1.y}
-                      x2={p2.x}
-                      y2={p2.y}
-                      stroke={PLAYER_COLORS[road.ownerColor]?.fill || '#ffffff'}
-                      strokeWidth="8.5"
-                      strokeLinecap="round"
-                      className="drop-shadow transition-all duration-200"
-                    />
-                  );
-                })}
-              </g>
-
-              {/* Buildings */}
-              <g id="building-layer">
-                {activeTurn?.buildings.map((b) => {
-                  const pt = vertexMap.get(b.vertexId);
-                  if (!pt) return null;
-                  const color = PLAYER_COLORS[b.ownerColor]?.fill || '#ffffff';
-
-                  return (
-                    <g key={`${b.vertexId}-${b.type}`}>
-                      {b.type === 'settlement' ? (
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r={12}
-                          fill={color}
-                          stroke="#0f172a"
-                          strokeWidth="2.5"
-                        />
-                      ) : (
-                        <rect
-                          x={pt.x - 13}
-                          y={pt.y - 13}
-                          width={26}
-                          height={26}
-                          rx={4}
-                          fill={color}
-                          stroke="#0f172a"
-                          strokeWidth="2.5"
-                        />
-                      )}
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* Candidate Overlays (Turn 0 with Candidates Data) */}
-              {currentTurn === 0 && candidates && candidates.length > 0 && (
-                <g id="candidate-overlay-layer">
-                  {candidates.map((cand) => {
-                    const pt = vertexMap.get(cand.vertexId);
-                    if (!pt) return null;
-                    const isSelected = selectedCandidate?.vertexId === cand.vertexId;
-                    const ringColor =
-                      cand.grade === 'best'
-                        ? '#10b981'
-                        : cand.grade === 'good'
-                        ? '#06b6d4'
-                        : '#f59e0b';
-
-                    return (
-                      <g
-                        key={cand.vertexId}
-                        className="cursor-pointer"
-                        onClick={() => setSelectedCandidate(cand)}
-                      >
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r={isSelected ? 23 : 19}
-                          fill="none"
-                          stroke={ringColor}
-                          strokeWidth={isSelected ? 4 : 2.5}
-                          strokeDasharray={cand.isAboutEqual ? '4 3' : undefined}
-                          className="animate-pulse"
-                        />
-                        <circle cx={pt.x} cy={pt.y} r={12} fill="#0f172a" stroke={ringColor} strokeWidth="2" />
-                        <text
-                          x={pt.x}
-                          y={pt.y + 1}
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          fontSize="13"
-                          fontWeight="bold"
-                          fill={ringColor}
-                        >
-                          #{cand.rank}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </g>
-              )}
-            </svg>
-          </div>
-
-          {/* Under-Board Action Triggers & Scrubber */}
-          <div className="w-full space-y-2" style={{ maxWidth: '820px' }}>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={onOpenReview}
-                className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-500 text-cyan-400 text-xs font-semibold rounded-lg transition"
-              >
-                Win Probability
-              </button>
-              <button
-                onClick={() => alert("What-If branching will be available in Phase 3.")}
-                className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-600 text-slate-300 text-xs font-semibold rounded-lg transition"
-              >
-                What If
-              </button>
+      {/*
+        Wide screens: players | board, scrubber, graph | this move, game log.
+        Narrower: one column, board first.
+      */}
+      <div className="grid gap-4 grid-cols-1 xl:grid-cols-[300px_minmax(0,1fr)_360px] 2xl:grid-cols-[340px_minmax(0,1fr)_420px] xl:grid-rows-[minmax(0,1fr)] xl:flex-1 xl:min-h-0">
+        {/* CENTRE: board, timeline, win chance (first on small screens) */}
+        <div className="flex flex-col gap-3 min-w-0 xl:min-h-0 xl:col-start-2 xl:row-start-1">
+          <div className="flex items-stretch gap-3 bg-slate-900/60 border border-slate-800 rounded-2xl p-3 h-[70vh] min-h-[360px] xl:h-auto xl:min-h-0 xl:flex-1">
+            {winSeries && activeTurn && (
+              <WinChanceBar chances={winSeries[currentTurn] ?? winSeries[0]} players={players} />
+            )}
+            <div className="flex-1 min-w-0 min-h-0">
+              <BoardCanvas
+                hexes={hexes}
+                geo={geo}
+                activeTurn={activeTurn}
+                candidates={candidates}
+                selectedCandidate={selectedCandidate}
+                onSelectVertex={setSelectedVertex}
+              />
             </div>
-
-            <TimelineDock
-              currentTurn={currentTurn}
-              totalTurns={turns.length}
-              isPlaying={isPlaying}
-              onTurnChange={onTurnChange}
-              onTogglePlay={onTogglePlay}
-            />
           </div>
+
+          <TimelineDock
+            turns={turns}
+            currentTurn={currentTurn}
+            focusSeat={focusSeat}
+            isPlaying={isPlaying}
+            onTurnChange={onTurnChange}
+            onTogglePlay={onTogglePlay}
+          />
+
+          {winSeries && activeTurn ? (
+            <WinChanceChart
+              series={winSeries}
+              players={players}
+              turnOf={turnOf}
+              current={currentTurn}
+              onSeek={onTurnChange}
+              focusSeat={focusSeat}
+            />
+          ) : (
+            winChanceNote && (
+              <div className="w-full bg-slate-900/50 border border-dashed border-slate-800 rounded-xl px-4 py-4 text-center text-xs text-slate-500">
+                {winChanceNote}
+              </div>
+            )
+          )}
         </div>
 
-        {/* RIGHT COLUMN: Standard Game Info Panel */}
-        <div 
-          className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-5"
-          style={{ width: '400px' }}
-        >
-          {/* Section Header */}
-          <div className="border-b border-slate-800 pb-3 flex justify-between items-center gap-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 whitespace-nowrap">
-              Standard Game Info
-            </h3>
-            <span className="text-xs font-mono font-semibold px-2.5 py-0.5 rounded bg-slate-950 text-cyan-400 border border-slate-800 whitespace-nowrap">
-              Turn {activeTurn?.turnIndex ?? currentTurn}
-            </span>
-          </div>
+        {/* LEFT: players and the opening */}
+        <div className="space-y-3 xl:col-start-1 xl:row-start-1 xl:min-h-0 xl:overflow-y-auto xl:pr-1">
+          <Panel title="Players">
+            <PlayerPanel players={players} activeSeat={activeSeat} winChance={winSeries?.[currentTurn]} />
+          </Panel>
 
-          {/* Current Action Card */}
-          <div className="p-3.5 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2">
+          {opening && opening.length > 0 && (
+            <Panel title="Your opening">
+              {opening.map((o) => (
+                <button
+                  key={o.order}
+                  disabled={o.frame === undefined}
+                  onClick={() => o.frame !== undefined && onTurnChange(o.frame)}
+                  className={`w-full flex items-center justify-between gap-3 p-2.5 rounded-lg border text-left text-xs transition ${
+                    o.frame !== undefined && o.frame === currentTurn
+                      ? 'border-cyan-500/60 bg-cyan-950/20'
+                      : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
+                  }`}
+                >
+                  <span className="text-slate-200 font-semibold">Settlement {o.order}</span>
+                  <span className="flex items-center gap-2">
+                    <span className="font-mono text-slate-400">
+                      {(o.winProbability * 100).toFixed(0)}% · {formatSignedPercent(o.deltaEV)}
+                    </span>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${GRADE_STYLES[o.grade].badge}`}>
+                      {GRADE_STYLES[o.grade].label}
+                    </span>
+                  </span>
+                </button>
+              ))}
+              <p className="text-[11px] text-slate-500">Click one to see the ranked options on the board.</p>
+            </Panel>
+          )}
+        </div>
+
+        {/* RIGHT: this move, placement options, game log */}
+        <div className="flex flex-col gap-3 min-h-0 xl:col-start-3 xl:row-start-1">
+          <Panel>
             <div className="flex justify-between items-center gap-2">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                Current Action
+              <span className="text-sm font-bold text-white">
+                {activeTurn && activeTurn.turnIndex > 0 ? `Turn ${activeTurn.turnIndex}` : 'Setup'}
+                <span className="ml-2 text-[11px] font-normal text-slate-500">move {currentTurn} of {turns.length - 1}</span>
               </span>
-              <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-amber-300 whitespace-nowrap">
-                {activeTurn?.diceRoll 
-                  ? `Roll: [${activeTurn.diceRoll[0]}][${activeTurn.diceRoll[1]}] = ${activeTurn.diceRoll[0] + activeTurn.diceRoll[1]}` 
-                  : 'Setup Phase'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-200 font-medium leading-relaxed pt-0.5">
-              {activeTurn?.actionDescription}
-            </p>
-          </div>
-
-          {/* Players & Standings */}
-          <div className="space-y-2.5">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 block">
-              Players & Cards
-            </span>
-            <div className="space-y-2">
-              {activeTurn?.playerSummaries.map((p) => {
-                const isActive = activeTurn.activeColor === p.color;
-                const style = PLAYER_COLORS[p.color];
-                return (
-                  <div
-                    key={p.seatId}
-                    className={`p-3 border rounded-xl flex items-center justify-between gap-3 transition ${
-                      isActive 
-                        ? 'border-cyan-500/60 bg-cyan-950/20 shadow-sm' 
-                        : 'border-slate-800/80 bg-slate-950/50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-3 h-3 rounded-full flex-shrink-0 shadow-sm"
-                        style={{ backgroundColor: style?.fill || '#ffffff' }}
-                      />
-                      <span className="text-xs font-semibold text-white whitespace-nowrap">
-                        {p.name}
-                      </span>
-                      {isActive && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 whitespace-nowrap">
-                          Active
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="text-xs font-mono text-slate-300 whitespace-nowrap flex-shrink-0">
-                      <strong className="text-white">{p.victoryPoints}</strong> VPs &nbsp;•&nbsp; {p.totalCards} Cards
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Opening Placement Review (Turn 0 with Candidates Data) */}
-          {currentTurn === 0 && candidates && candidates.length > 0 && (
-            <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-xl space-y-3">
-              <div className="flex justify-between items-center gap-3">
-                <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
-                  Opening Review
+              {activeTurn?.diceRoll && (
+                <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-amber-300 whitespace-nowrap">
+                  Rolled {activeTurn.diceRoll[0] + activeTurn.diceRoll[1]}
                 </span>
-                <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap">
-                  UI-04
-                </span>
-              </div>
-
-              {selectedCandidate ? (
-                <div className="space-y-2 text-xs pt-1">
-                  <div className="flex justify-between items-center gap-2">
-                    <span className="font-bold text-white whitespace-nowrap">
-                      Rank #{selectedCandidate.rank} &nbsp;(Vertex {selectedCandidate.vertexId})
-                    </span>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded whitespace-nowrap ${
-                        selectedCandidate.grade === 'best'
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                          : selectedCandidate.grade === 'good'
-                          ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
-                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                      }`}
-                    >
-                      {selectedCandidate.isAboutEqual ? '≈ About Equal' : selectedCandidate.grade.toUpperCase()}
-                    </span>
-                  </div>
-                  <div className="font-mono text-cyan-300 text-xs">
-                    {(selectedCandidate.winProbability * 100).toFixed(1)}% Win Rate ({selectedCandidate.deltaEV >= 0 ? '+' : ''}{(selectedCandidate.deltaEV * 100).toFixed(1)}% EV)
-                  </div>
-                  <p className="text-slate-300 text-xs leading-relaxed">
-                    {selectedCandidate.annotation}
-                  </p>
-                </div>
-              ) : (
-                <p className="text-xs text-slate-400 italic leading-relaxed">
-                  Select candidate #1, #2, or #3 on the board to inspect initial placement EV.
-                </p>
               )}
             </div>
+            <p className="text-sm text-slate-200 leading-relaxed">{activeTurn?.actionDescription}</p>
+          </Panel>
+
+          {/* On the move a reviewed settlement was decided: the grade and the ranked options */}
+          {activeTurn?.evaluation && (
+            <Panel>
+              <div className="flex items-center gap-2">
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${GRADE_STYLES[activeTurn.evaluation.moveGrade].badge}`}>
+                  {GRADE_STYLES[activeTurn.evaluation.moveGrade].label}
+                </span>
+                <span className="text-xs text-slate-400">
+                  Your pick, {formatSignedPercent(activeTurn.evaluation.deltaEV)} vs the top option
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">{activeTurn.evaluation.adviceSummary}</p>
+            </Panel>
+          )}
+          {candidates && candidates.length > 0 && selectedCandidate && (
+            <Panel title="Placement options">
+              <div className="flex justify-between items-center gap-2 text-xs">
+                <span className="font-bold text-white">
+                  #{selectedCandidate.rank} of {candidates.length}
+                  {selectedCandidate.chosen && <span className="text-amber-300 font-normal"> · your pick</span>}
+                </span>
+                <span className="font-mono text-cyan-300">
+                  {(selectedCandidate.winProbability * 100).toFixed(1)}% ({formatSignedPercent(selectedCandidate.deltaEV)})
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">{selectedCandidate.annotation}</p>
+              <p className="text-[11px] text-slate-500">Click a ringed corner on the board to compare.</p>
+            </Panel>
           )}
 
-          {/* Mid-Game Move Evaluation */}
-          {activeTurn?.evaluation && currentTurn > 0 && (
-            <div className="p-4 bg-emerald-950/20 border border-emerald-500/40 rounded-xl space-y-2">
-              <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider block">
-                Move Grade: {activeTurn.evaluation.moveGrade.toUpperCase()}
-              </span>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                {activeTurn.evaluation.adviceSummary}
-              </p>
-            </div>
+          <div className="h-[420px] xl:h-auto xl:flex-1 xl:min-h-0">
+            <GameLog turns={turns} current={currentTurn} players={players} onSeek={onTurnChange} />
+          </div>
+
+          {notes && notes.length > 0 && (
+            <details className="text-xs text-slate-400 px-1">
+              <summary className="cursor-pointer select-none">Replay notes ({notes.length})</summary>
+              <ul className="mt-2 space-y-1 list-disc pl-4 max-h-40 overflow-y-auto">
+                {notes.map((n, i) => (
+                  <li key={i}>{n}</li>
+                ))}
+              </ul>
+            </details>
           )}
         </div>
       </div>

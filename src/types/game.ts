@@ -1,5 +1,5 @@
 export type ResourceType = 'ore' | 'wheat' | 'sheep' | 'wood' | 'brick' | 'desert';
-export type PlayerColor = 'red' | 'blue' | 'orange' | 'white';
+export type PlayerColor = 'red' | 'blue' | 'orange' | 'white' | 'black';
 export type BuildingType = 'settlement' | 'city';
 export type MoveGrade = 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
 export type PortType = 'generic' | 'ore' | 'wheat' | 'sheep' | 'wood' | 'brick';

@@ -8,7 +8,7 @@ dist/
 .env.local
 
 
-An interactive, client-side web application for Settlers of Catan strategy analysis, deterministic board playback (UI-03), and post-game decision diagnostics (UI-04 / UI-05).
+A web app for reviewing Catan games: upload a recorded game, step through it move by move, and see each player's chance of winning.
 
 ---
 
@@ -51,23 +51,33 @@ Once the terminal outputs:
 ```
 Open **`http://localhost:5173/`** in your browser.
 
+### 4. Run the API (for uploads)
+Uploaded recordings are read by the engine through the Mayflower API (the `api` repo, next to this one). In another terminal:
+```bash
+cd ../api
+uv run uvicorn --factory mayflower_api.main:create_app --port 8000
+```
+The dev server forwards `/api/...` to `http://127.0.0.1:8000` (see `vite.config.ts`; override with `MAYFLOWER_API=http://host:port npm run dev`).
+Without the API, the sample match still works but uploads fail with "Could not reach the Mayflower API".
+
+How an upload flows: `HomeView` does a quick check (`src/api/precheck.ts`) and posts the file → the API queues it and answers at once →
+`useMatch` (`src/api/useMatch.ts`) polls the match, fetches the frames once the replay is done, and keeps polling until the opening review
+is finished → `src/adapters/engineMatch.ts` turns the API's data into what `BoardView` draws. The match id goes in the URL
+(`?match=<id>`), so reloading the page reopens it; saved matches are listed on the home page.
+
 ---
 
 ## Features & Interactive Controls
 
-The frontend currently runs on static match fixtures (`src/fixtures/`) allowing end-to-end evaluation without active backend or database dependencies.
+Uploaded matches come from the API. The sample match (`src/fixtures/`) still works without it.
 
-* **Demo Hub:** Switch between the Board Viewer and Game Review diagnostics.
-* **Board Viewer (UI-03):** 
-  * Displays the standard 19-hex board via pointy-topped axial coordinates.
-  * Dynamically renders settlements, cities, roads, dice chits, probability pips, and robber movements across turns.
-* **Turn-Zero Candidate Overlays (UI-04):**
-  * On **Turn 0**, interactive candidate rings appear at key opening vertices.
-  * Click numbered nodes (`#1`, `#2`, `#3`) to inspect win-probability deltas ($\Delta\text{EV}$) and statistical confidence tags (`≈ About Equal`).
-* **Game Review Dashboard (UI-04 / UI-05):**
-  * Interactive win-probability trendline for Player 1 (Red).
-  * Decision review cards categorizing moves into standardized classifications (*Best*, *Good*, *Inaccuracy*, *Mistake*, *Blunder*).
-  * Direct synchronization: click **"Inspect Board →"** on any turn to jump directly into the 2D board viewer at that exact turn index.
+* **Home:** upload a game file (Full analysis or Replay only), reopen your saved games, or open the sample game.
+* **Game:** one page for everything about a game.
+  * The board at every move: settlements, cities, roads, numbers, harbors and the robber.
+  * Win chances (Full analysis): a bar beside the board splits 100% between the players for the current move,
+    and a graph above the timeline shows them across the whole game. Click the graph to jump to a move.
+  * Your opening (Full analysis): each setup settlement graded (*Best*, *Good*, *Inaccuracy*, *Mistake*, *Blunder*).
+    On the move it was placed, the ranked options are ringed on the board, with your pick marked.
 
 ### Keyboard Shortcuts (Board View)
 | Key | Action |

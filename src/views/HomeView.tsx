@@ -1,174 +1,159 @@
 import { useState, useRef, type DragEvent, type ChangeEvent } from 'react';
-import { parseColonistExport } from '../utils/colonistAdapter';
-import type { ParsedReplaySession } from '../types/replay'
+import { ApiError, uploadMatch } from '../api/client';
+import { loadRecentGames, type RecentGame } from '../api/recent';
+import type { AnalysisMode, Match } from '../api/types';
+import { precheckRecording } from '../api/precheck';
 
 interface HomeViewProps {
-  onNavigate: (tab: 'board' | 'review') => void;
-  onMatchLoaded: (session: ParsedReplaySession) => void;
+  /** A game was uploaded (queued). */
+  onOpenMatch: (match: Match) => void;
+  /** A game from this browser's recent list. */
+  onOpenRecent: (id: string) => void;
+  onOpenSample: () => void;
 }
 
-export function HomeView({ onNavigate, onMatchLoaded }: HomeViewProps) {
+const MODES: { mode: AnalysisMode; label: string; hint: string }[] = [
+  { mode: 'full', label: 'Full analysis', hint: 'Replay, win chances for every move, and your opening graded.' },
+  { mode: 'replay', label: 'Replay only', hint: 'Just step through the game.' },
+];
+
+export function HomeView({ onOpenMatch, onOpenRecent, onOpenSample }: HomeViewProps) {
   const [isDragging, setIsDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [recent] = useState<RecentGame[]>(loadRecentGames);
+  const [analysis, setAnalysis] = useState<AnalysisMode>('full');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const processFile = async (file: File) => {
     setErrorMessage(null);
-
-    if (!file.name.endsWith('.json')) {
-      setErrorMessage('Please upload a valid .json recording file.');
+    const problem = await precheckRecording(file);
+    if (problem) {
+      setErrorMessage(problem);
       return;
     }
-
+    setIsUploading(true);
     try {
-      const text = await file.text();
-      const rawJson = JSON.parse(text);
-      const session = parseColonistExport(rawJson);
-
-      if (!session.turns || session.turns.length === 0) {
-        throw new Error('No turns could be extracted from this recording.');
-      }
-
-      onMatchLoaded(session);
+      onOpenMatch(await uploadMatch(file, { analysis }));
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to parse match JSON';
-      setErrorMessage(message);
+      setErrorMessage(err instanceof ApiError ? err.message : 'The upload failed.');
+    } finally {
+      setIsUploading(false);
     }
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    e.stopPropagation();
     setIsDragging(true);
   };
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    e.stopPropagation();
     setIsDragging(false);
   };
 
   const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    e.stopPropagation();
     setIsDragging(false);
-
     const file = e.dataTransfer.files?.[0];
-    if (file) {
-      await processFile(file);
-    }
+    if (file) await processFile(file);
   };
 
   const handleFileInputChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      await processFile(file);
-    }
+    e.target.value = ''; // so picking the same file again still triggers a change
+    if (file) await processFile(file);
   };
 
+  const hint = MODES.find((m) => m.mode === analysis)?.hint;
+
   return (
-    <div className="space-y-6">
-      {/* Header Strip */}
-      <div className="border-b border-slate-800 pb-4">
-        <h2 className="text-2xl font-bold text-white">Demo Hub and Match Selector</h2>
-        <p className="text-sm text-slate-400 mt-1">
-          Explore post-game strategy diagnostics and board state replays.
+    <div className="max-w-2xl mx-auto space-y-8 pt-6">
+      <div className="text-center space-y-2">
+        <h1 className="text-3xl font-bold text-white">Review a Catan game</h1>
+        <p className="text-sm text-slate-400">
+          Upload a game recorded with the Colonist Collector. You'll get a move-by-move replay with each player's chance of winning.
         </p>
       </div>
 
-      {/* Previews / Quick Launch Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div 
-          onClick={() => onNavigate('board')}
-          className="p-6 bg-slate-900/60 border border-slate-800 hover:border-cyan-500/50 rounded-xl cursor-pointer transition shadow-lg group"
+      <div className="space-y-3">
+        <div
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          onClick={() => !isUploading && fileInputRef.current?.click()}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && fileInputRef.current?.click()}
+          className={`px-8 py-12 border-2 border-dashed rounded-2xl text-center cursor-pointer transition outline-none focus-visible:border-cyan-400 ${
+            isDragging ? 'border-cyan-400 bg-cyan-950/30' : 'border-slate-700 hover:border-cyan-500/60 bg-slate-900/40'
+          }`}
         >
-          <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400">UI-03 Preview</span>
-          <h3 className="text-lg font-bold text-white mt-1 group-hover:text-cyan-300 transition">
-            Interactive Board Viewer
-          </h3>
-          <p className="text-xs text-slate-300 mt-2">
-            View 2D board geometry, player piece distribution, and turn snapshots.
+          <input ref={fileInputRef} type="file" accept=".json" onChange={handleFileInputChange} className="hidden" />
+          <p className="text-base font-semibold text-white">
+            {isUploading ? 'Uploading…' : 'Drop a game file here'}
           </p>
-          <button className="mt-4 px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-xs font-semibold rounded text-white transition">
-            Launch Board &rarr;
-          </button>
+          <p className="text-sm text-slate-400 mt-1">
+            or <span className="text-cyan-400 underline">browse</span> for the .json file
+          </p>
         </div>
 
-        <div 
-          onClick={() => onNavigate('review')}
-          className="p-6 bg-slate-900/60 border border-slate-800 hover:border-emerald-500/50 rounded-xl cursor-pointer transition shadow-lg group"
-        >
-          <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">UI-04 / UI-05 Preview</span>
-          <h3 className="text-lg font-bold text-white mt-1 group-hover:text-emerald-300 transition">
-            Game Review and Diagnostics
-          </h3>
-          <p className="text-xs text-slate-300 mt-2">
-            Inspect turn-zero opening EV analysis, blunder flags, and candidate rankings.
-          </p>
-          <button className="mt-4 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold rounded text-white transition">
-            Launch Review &rarr;
-          </button>
+        <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
+          <div role="radiogroup" aria-label="Analysis" className="flex gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
+            {MODES.map(({ mode, label }) => (
+              <button
+                key={mode}
+                role="radio"
+                aria-checked={analysis === mode}
+                onClick={() => setAnalysis(mode)}
+                className={`px-3 py-1.5 rounded-md font-semibold transition ${
+                  analysis === mode ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="text-slate-500">{hint}</span>
         </div>
+
+        {errorMessage && (
+          <div className="p-3.5 bg-rose-950/40 border border-rose-500/50 rounded-xl flex items-center justify-between text-xs text-rose-300">
+            <span>{errorMessage}</span>
+            <button onClick={() => setErrorMessage(null)} className="text-rose-400 hover:text-rose-200 font-bold ml-4" aria-label="Dismiss">
+              ✕
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* UI-02 Upload Dropzone Card */}
-      <div
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        onClick={() => fileInputRef.current?.click()}
-        className={`p-8 border-2 border-dashed rounded-xl text-center cursor-pointer transition ${
-          isDragging
-            ? 'border-cyan-400 bg-cyan-950/30'
-            : 'border-slate-700 hover:border-cyan-500/60 bg-slate-900/40'
-        }`}
-      >
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".json"
-          onChange={handleFileInputChange}
-          className="hidden"
-        />
-
+      {recent.length > 0 && (
         <div className="space-y-2">
-          <p className="text-sm font-semibold text-white">
-            Upload Session JSON Dropzone
-          </p>
-          <p className="text-xs text-slate-400">
-            Drag and drop a Colonist recording here, or <span className="text-cyan-400 underline">browse files</span>
-          </p>
-          <span className="inline-block mt-2 px-2.5 py-1 text-[11px] font-semibold bg-slate-800 text-cyan-400 rounded-full border border-cyan-500/30">
-            colonist-session-collector/v1 (.json)
-          </span>
-        </div>
-      </div>
-
-      {/* Error Feedback Alert */}
-      {errorMessage && (
-        <div className="p-3.5 bg-rose-950/40 border border-rose-500/50 rounded-xl flex items-center justify-between text-xs text-rose-300">
-          <span>{errorMessage}</span>
-          <button
-            onClick={() => setErrorMessage(null)}
-            className="text-rose-400 hover:text-rose-200 font-bold ml-4"
-          >
-            ✕
-          </button>
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Recent games</h2>
+            <span className="text-[11px] text-slate-500">Uploaded from this browser · only you can see them</span>
+          </div>
+          <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl overflow-hidden">
+            {recent.map((g) => (
+              <button
+                key={g.id}
+                onClick={() => onOpenRecent(g.id)}
+                className="w-full flex items-center justify-between gap-3 px-4 py-2.5 bg-slate-900/40 hover:bg-slate-800/60 text-left text-xs transition"
+              >
+                <span className="text-slate-200 min-w-0 truncate">{g.label}</span>
+                <span className="text-slate-500 flex-shrink-0">{new Date(g.createdAt).toLocaleString()}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
-      {/* Evaluator Bypass Section */}
-      <div className="flex items-center justify-between p-4 bg-slate-900/40 border border-slate-800 rounded-xl text-xs">
-        <span className="text-slate-400">
-          Testing without a match export file?
-        </span>
-        <button
-          onClick={() => onNavigate('board')}
-          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium rounded-lg border border-slate-700 transition"
-        >
-          Explore Sample Match &rarr;
+      <p className="text-center text-xs text-slate-500">
+        No game file handy?{' '}
+        <button onClick={onOpenSample} className="text-cyan-400 hover:text-cyan-300 underline">
+          Look around a sample game
         </button>
-      </div>
+      </p>
     </div>
   );
 }
